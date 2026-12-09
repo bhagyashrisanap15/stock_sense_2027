@@ -1,6 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { ScreenTab, AuthScreen, StockData, UserProfile } from './types';
-import { STOCKS_DATA } from './data/stocks';
+import {
+  ScreenTab,
+  AuthScreen,
+  StockData,
+  UserProfile,
+  AnomalyDetectionConfig,
+  AnomalyAlertEvent
+} from './types';
+import { STOCKS_DATA, getStockData } from './data/stocks';
+import { analyzeVolatilityAnomaly, buildAnomalyEvent } from './utils/anomalyDetection';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { SearchModal } from './components/SearchModal';
@@ -438,13 +446,100 @@ export default function App() {
     });
   };
 
-  // Mock Price Fluctuation Simulator & Threshold Evaluation
+  // ML Volatility Anomaly Detection Config & Event Log
+  const [anomalyConfig, setAnomalyConfig] = useState<AnomalyDetectionConfig>(() => {
+    try {
+      const saved = localStorage.getItem('stocksense_anomaly_config_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      // ignore
+    }
+    return {
+      enabled: false,
+      sensitivity: 'BALANCED',
+      scope: 'WATCHLIST'
+    };
+  });
+
+  const [anomalyEvents, setAnomalyEvents] = useState<AnomalyAlertEvent[]>(() => {
+    try {
+      const saved = localStorage.getItem('stocksense_anomaly_events_v1');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {
+      // ignore
+    }
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('stocksense_anomaly_config_v1', JSON.stringify(anomalyConfig));
+    } catch (e) {
+      // ignore
+    }
+  }, [anomalyConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('stocksense_anomaly_events_v1', JSON.stringify(anomalyEvents));
+    } catch (e) {
+      // ignore
+    }
+  }, [anomalyEvents]);
+
+  const runAnomalyScan = (config: AnomalyDetectionConfig, notifyOnClean = false) => {
+    const tickersToCheck =
+      config.scope === 'WATCHLIST'
+        ? Array.from(new Set([currentStock.ticker, ...watchlist]))
+        : [currentStock.ticker];
+
+    const detected: AnomalyAlertEvent[] = [];
+    tickersToCheck.forEach((ticker) => {
+      const stock = ticker === currentStock.ticker ? currentStock : getStockData(ticker);
+      if (!stock) return;
+      const diag = analyzeVolatilityAnomaly(stock, config.sensitivity);
+      if (diag.isAnomaly) {
+        detected.push(buildAnomalyEvent(stock, diag));
+      }
+    });
+
+    if (detected.length > 0) {
+      setAnomalyEvents((prev) => [...detected, ...prev].slice(0, 25));
+      const top = detected[0];
+      showToast(
+        `ML Volatility Anomaly: ${top.ticker} deviated ${top.zScore.toFixed(2)}σ (${top.movePercent >= 0 ? '+' : ''}${top.movePercent.toFixed(2)}%) from historical norm`
+      );
+    } else if (notifyOnClean) {
+      showToast(
+        `ML Volatility Scan complete: All ${tickersToCheck.length} monitored stock${tickersToCheck.length > 1 ? 's' : ''} are within normal historical ranges.`
+      );
+    }
+  };
+
+  const handleUpdateAnomalyConfig = (patch: Partial<AnomalyDetectionConfig>) => {
+    const nextConfig: AnomalyDetectionConfig = { ...anomalyConfig, ...patch };
+    setAnomalyConfig(nextConfig);
+
+    if (patch.enabled === true) {
+      showToast(
+        `ML Anomaly Detection enabled (${nextConfig.sensitivity.toLowerCase()} threshold)`
+      );
+      runAnomalyScan(nextConfig, false);
+    } else if (patch.enabled === false) {
+      showToast('ML Anomaly Detection paused');
+    } else if (nextConfig.enabled && (patch.sensitivity || patch.scope)) {
+      runAnomalyScan(nextConfig, false);
+    }
+  };
+
+  // Mock Price Fluctuation Simulator & Threshold + ML Anomaly Evaluation
   const handleSimulatePriceTick = (direction: 'UP' | 'DOWN', percent: number) => {
     const multiplier = direction === 'UP' ? 1 + percent / 100 : 1 - percent / 100;
     const oldPrice = currentStock.price;
     const updatedPrice = Math.round(oldPrice * multiplier * 100) / 100;
-    const priceDelta = updatedPrice - (oldPrice - currentStock.change);
-    const deltaPercent = Math.round(((updatedPrice - (oldPrice - currentStock.change)) / (oldPrice - currentStock.change)) * 10000) / 100;
+    const prevClose = oldPrice - currentStock.change;
+    const priceDelta = updatedPrice - prevClose;
+    const deltaPercent = Math.round(((updatedPrice - prevClose) / prevClose) * 10000) / 100;
 
     const updatedStock: StockData = {
       ...currentStock,
@@ -454,7 +549,22 @@ export default function App() {
     };
     setCurrentStock(updatedStock);
 
-    // Evaluate active alerts
+    // Evaluate ML Volatility Anomaly when enabled
+    let anomalyFired: AnomalyAlertEvent | null = null;
+    if (anomalyConfig.enabled) {
+      const signedTickPct = direction === 'UP' ? percent : -percent;
+      const diag = analyzeVolatilityAnomaly(updatedStock, anomalyConfig.sensitivity, signedTickPct);
+      if (diag.isAnomaly) {
+        const moveForEvent =
+          Math.abs(updatedStock.changePercent) >= Math.abs(signedTickPct)
+            ? updatedStock.changePercent
+            : signedTickPct;
+        anomalyFired = buildAnomalyEvent(updatedStock, diag, moveForEvent);
+        setAnomalyEvents((prev) => [anomalyFired!, ...prev].slice(0, 25));
+      }
+    }
+
+    // Evaluate active static price threshold alerts
     const triggered = priceAlerts.filter((a) => {
       if (!a.isActive || a.ticker !== currentStock.ticker) return false;
       if (a.condition === 'ABOVE' && updatedPrice >= a.targetPrice) return true;
@@ -462,11 +572,19 @@ export default function App() {
       return false;
     });
 
-    if (triggered.length > 0) {
+    if (anomalyFired && triggered.length > 0) {
+      showToast(
+        `Anomaly (${anomalyFired.zScore.toFixed(2)}σ) & Price Alert triggered for ${updatedStock.ticker} at ₹${updatedPrice.toFixed(2)}`
+      );
+    } else if (anomalyFired) {
+      showToast(
+        `ML Anomaly Alert: ${anomalyFired.ticker} deviated ${anomalyFired.zScore.toFixed(2)}σ from historical volatility (₹${updatedPrice.toFixed(2)})`
+      );
+    } else if (triggered.length > 0) {
       const t = triggered[0];
       const isAbove = t.condition === 'ABOVE';
       showToast(
-        `🚨 PRICE ALERT TRIGGERED: ${t.ticker} crossed ${isAbove ? 'above' : 'below'} ₹${t.targetPrice.toFixed(2)}! (Current: ₹${updatedPrice.toFixed(2)})`
+        `PRICE ALERT TRIGGERED: ${t.ticker} crossed ${isAbove ? 'above' : 'below'} ₹${t.targetPrice.toFixed(2)} (Current: ₹${updatedPrice.toFixed(2)})`
       );
     } else {
       showToast(
@@ -683,7 +801,10 @@ export default function App() {
           currentTab={currentTab}
           currentStockTicker={currentStock.ticker}
           onSelectTab={setCurrentTab}
+          onSelectStock={handleSelectStock}
           userProfile={userProfile}
+          activeAlertsCount={priceAlerts.filter((a) => a.isActive).length}
+          anomalyTriggeredCount={anomalyConfig.enabled ? anomalyEvents.length : 0}
         />
 
         {/* Main Content Viewport: responsive across mobile, laptop and large lab screens */}
@@ -752,6 +873,11 @@ export default function App() {
         onDeleteAlert={handleDeletePriceAlert}
         onToggleAlert={handleTogglePriceAlert}
         onSimulateTick={handleSimulatePriceTick}
+        anomalyConfig={anomalyConfig}
+        onUpdateAnomalyConfig={handleUpdateAnomalyConfig}
+        anomalyEvents={anomalyEvents}
+        onClearAnomalyEvents={() => setAnomalyEvents([])}
+        onScanWatchlistAnomalies={() => runAnomalyScan(anomalyConfig, true)}
       />
 
       <KeyboardShortcutsModal

@@ -106,6 +106,29 @@ export interface PriceAlert {
   note?: string;
 }
 
+export type AnomalySensitivity = 'AGGRESSIVE' | 'BALANCED' | 'CONSERVATIVE';
+
+export interface AnomalyDetectionConfig {
+  enabled: boolean;
+  sensitivity: AnomalySensitivity;
+  scope: 'CURRENT' | 'WATCHLIST';
+}
+
+export interface AnomalyAlertEvent {
+  id: string;
+  ticker: string;
+  companyName: string;
+  price: number;
+  movePercent: number;
+  zScore: number;
+  historicalDailyVol: number;
+  thresholdSigma: number;
+  direction: 'SPIKE' | 'DROP';
+  severity: 'MODERATE' | 'HIGH' | 'EXTREME';
+  explanation: string;
+  timestamp: string;
+}
+
 export interface NewsArticle {
   id: string;
   ticker: string;
