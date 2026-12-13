@@ -36,7 +36,10 @@ import { BacktestScreen } from './screens/BacktestScreen';
 import { LearnScreen } from './screens/LearnScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
 import { Navigation } from './components/Navigation';
-import { exportCurrentViewFinancialData } from './utils/csvExport';
+import {
+  exportCurrentViewFinancialData,
+  exportAlertsAndAnomaliesToCsv
+} from './utils/csvExport';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 
 const DEFAULT_PROFILE: UserProfile = {
@@ -221,6 +224,20 @@ export default function App() {
     } catch (err) {
       console.error('CSV export failed:', err);
       showToast('❌ Failed to export financial data to CSV.');
+    }
+  };
+
+  // Export active price alerts & ML anomaly detection logs to CSV
+  const handleExportAlertsCSV = () => {
+    try {
+      const result = exportAlertsAndAnomaliesToCsv(priceAlerts, anomalyEvents, anomalyConfig);
+      const activeCount = priceAlerts.filter((a) => a.isActive).length;
+      showToast(
+        `📥 Exported ${activeCount} active alert${activeCount === 1 ? '' : 's'} & ${anomalyEvents.length} anomaly log${anomalyEvents.length === 1 ? '' : 's'} to ${result.filename}`
+      );
+    } catch (err) {
+      console.error('Alerts CSV export failed:', err);
+      showToast('❌ Failed to export alerts and anomaly logs to CSV.');
     }
   };
 
@@ -878,6 +895,7 @@ export default function App() {
         anomalyEvents={anomalyEvents}
         onClearAnomalyEvents={() => setAnomalyEvents([])}
         onScanWatchlistAnomalies={() => runAnomalyScan(anomalyConfig, true)}
+        onExportAlertsCSV={handleExportAlertsCSV}
       />
 
       <KeyboardShortcutsModal

@@ -12,7 +12,8 @@ import {
   ArrowDownRight,
   Activity,
   AlertTriangle,
-  ShieldAlert
+  ShieldAlert,
+  Download
 } from 'lucide-react';
 import {
   StockData,
@@ -37,6 +38,7 @@ interface PriceAlertModalProps {
   anomalyEvents: AnomalyAlertEvent[];
   onClearAnomalyEvents: () => void;
   onScanWatchlistAnomalies: () => void;
+  onExportAlertsCSV: () => void;
 }
 
 export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
@@ -52,7 +54,8 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
   onUpdateAnomalyConfig,
   anomalyEvents,
   onClearAnomalyEvents,
-  onScanWatchlistAnomalies
+  onScanWatchlistAnomalies,
+  onExportAlertsCSV
 }) => {
   const [condition, setCondition] = useState<'ABOVE' | 'BELOW'>('ABOVE');
   const [targetPrice, setTargetPrice] = useState<string>(
@@ -668,19 +671,31 @@ export const PriceAlertModal: React.FC<PriceAlertModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-3.5 sm:p-4 bg-slate-50/50 dark:bg-[#121c2d]/50 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between shrink-0">
-          <span className="text-xs text-slate-400 font-mono">
+        <div className="p-3.5 sm:p-4 bg-slate-50/50 dark:bg-[#121c2d]/50 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-mono">
             {anomalyConfig.enabled
-              ? `ML Anomaly Monitor: ${currentDiagnostics.thresholdSigma}σ (${anomalyConfig.scope === 'WATCHLIST' ? 'Watchlist' : currentStock.ticker})`
-              : 'Price Trigger Engine Ready'}
+              ? `ML Monitor: ${currentDiagnostics.thresholdSigma}σ · ${alerts.filter((a) => a.isActive).length} active · ${anomalyEvents.length} logs`
+              : `${alerts.filter((a) => a.isActive).length} active alerts · ${anomalyEvents.length} anomaly logs`}
           </span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
-          >
-            Done
-          </button>
+          <div className="flex items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={onExportAlertsCSV}
+              title="Export active price alerts and anomaly detection logs to CSV"
+              aria-label="Export active price alerts and anomaly detection logs to CSV"
+              className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800/80 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>Export CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Done
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -1,4 +1,10 @@
-import { ScreenTab, StockData } from '../types';
+import {
+  ScreenTab,
+  StockData,
+  PriceAlert,
+  AnomalyAlertEvent,
+  AnomalyDetectionConfig
+} from '../types';
 import { STOCKS_DATA, INDICES_DATA, getStockData } from '../data/stocks';
 import { NSE500_SECTORS_DATA } from '../data/nse500';
 import { STOCK_HEADLINES_DATABASE } from '../data/news';
@@ -736,3 +742,105 @@ export function exportCurrentViewFinancialData(
     viewTitle
   };
 }
+
+/**
+ * Exports active price trigger alerts, ML anomaly monitor settings,
+ * and detected volatility anomaly event logs into a multi-section CSV file.
+ */
+export function exportAlertsAndAnomaliesToCsv(
+  alerts: PriceAlert[],
+  anomalyEvents: AnomalyAlertEvent[],
+  anomalyConfig: AnomalyDetectionConfig
+): ExportResult {
+  const timestamp = getTimestampString();
+  const filename = `StockSense_Alerts_Anomalies_${timestamp}.csv`;
+  const activeAlerts = alerts.filter((a) => a.isActive);
+
+  const alertHeaders = [
+    'Alert ID',
+    'Ticker',
+    'Condition',
+    'Target Price (INR)',
+    'Baseline Price (INR)',
+    'Status',
+    'Created At',
+    'Note'
+  ];
+  const alertRows = activeAlerts.map((alert) => [
+    alert.id,
+    alert.ticker,
+    alert.condition === 'ABOVE' ? 'Rises Above (>=)' : 'Drops Below (<=)',
+    alert.targetPrice.toFixed(2),
+    alert.createdPrice.toFixed(2),
+    'ACTIVE',
+    alert.createdAt,
+    alert.note ?? ''
+  ]);
+
+  const configHeaders = [
+    'ML Anomaly Monitor',
+    'Sensitivity Mode',
+    'Scan Scope',
+    'Active Price Alerts',
+    'Anomaly Log Events'
+  ];
+  const configRows = [
+    [
+      anomalyConfig.enabled ? 'ENABLED' : 'DISABLED',
+      anomalyConfig.sensitivity,
+      anomalyConfig.scope,
+      activeAlerts.length,
+      anomalyEvents.length
+    ]
+  ];
+
+  const anomalyHeaders = [
+    'Event ID',
+    'Ticker',
+    'Company Name',
+    'Direction',
+    'Severity',
+    'Price (INR)',
+    'Move (%)',
+    'Z-Score (Sigma)',
+    '1-Sigma Daily Vol (%)',
+    'Threshold (Sigma)',
+    'Explanation',
+    'Detected At'
+  ];
+  const anomalyRows = anomalyEvents.map((ev) => [
+    ev.id,
+    ev.ticker,
+    ev.companyName,
+    ev.direction,
+    ev.severity,
+    ev.price.toFixed(2),
+    `${ev.movePercent >= 0 ? '+' : ''}${ev.movePercent.toFixed(2)}%`,
+    ev.zScore.toFixed(2),
+    ev.historicalDailyVol.toFixed(2),
+    ev.thresholdSigma.toFixed(2),
+    ev.explanation,
+    ev.timestamp
+  ]);
+
+  const csvText = [
+    '=== ACTIVE PRICE TRIGGER ALERTS ===',
+    rowsToCsv(alertHeaders, alertRows),
+    '',
+    '=== ML ANOMALY DETECTION CONFIGURATION ===',
+    rowsToCsv(configHeaders, configRows),
+    '',
+    '=== ML VOLATILITY ANOMALY DETECTION LOGS ===',
+    rowsToCsv(anomalyHeaders, anomalyRows)
+  ].join('\r\n');
+
+  triggerCsvDownload(filename, csvText);
+
+  return {
+    success: true,
+    filename,
+    rowCount: activeAlerts.length + anomalyEvents.length,
+    viewTitle: 'Active Alerts & ML Anomaly Logs'
+  };
+}
+
